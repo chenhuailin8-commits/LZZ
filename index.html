@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>文物数字全息系统 (沉稳旋转版)</title>
+    <style>
+        body { margin: 0; overflow: hidden; background-color: #050505; font-family: "Microsoft YaHei", sans-serif; }
+        #video-input { display: none; }
+
+        /* 右下角摄像头 */
+        .camera-box {
+            position: absolute; bottom: 20px; right: 20px; width: 240px; height: 180px;
+            border-radius: 8px; overflow: hidden; border: 1px solid #333; background: #000; z-index: 10;
+            pointer-events: none; opacity: 0.8;
+        }
+        #output-canvas { width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+
+        /* 左上角主 UI */
+        #main-ui {
+            position: absolute; top: 30px; left: 30px; z-index: 20;
+            width: 300px; pointer-events: auto;
+        }
+        h1 { margin: 0; color: #fff; font-size: 24px; letter-spacing: 2px; text-shadow: 0 0 10px rgba(0, 255, 255, 0.5); border-left: 4px solid #00ffff; padding-left: 10px; }
+        .subtitle { color: #888; font-size: 12px; margin-top: 5px; margin-bottom: 20px; padding-left: 14px; }
+        .upload-card { background: rgba(20, 20, 20, 0.8); border: 1px solid rgba(255, 255, 255, 0.1); backdrop-filter: blur(10px); padding: 15px; border-radius: 8px; }
+        .upload-btn { background: linear-gradient(90deg, #00ffff, #0088ff); color: #000; border: none; padding: 10px; width: 100%; cursor: pointer; font-weight: bold; border-radius: 4px; }
+        #file-name { color: #00ffff; font-size: 13px; margin-top: 10px; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        
+        /* 底部 AI 对话框 */
+        #ai-chat-panel {
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            width: 60%; max-width: 700px;
+            background: rgba(0, 20, 40, 0.9);
+            border: 1px solid #00ffff;
+            box-shadow: 0 0 25px rgba(0, 255, 255, 0.15);
+            border-radius: 12px; padding: 20px;
+            z-index: 30; display: none; /* 默认隐藏 */
+            backdrop-filter: blur(12px);
+            transition: all 0.3s ease;
+        }
+        #ai-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid rgba(0,255,255,0.3); padding-bottom: 10px; }
+        #ai-title { color: #00ffff; font-size: 16px; font-weight: bold; display: flex; align-items: center; gap: 8px; }
+        .ai-pulse { width: 8px; height: 8px; background: #00ffff; border-radius: 50%; animation: pulse 1.5s infinite; }
+        #ai-close { color: #aaa; cursor: pointer; font-size: 20px; } #ai-close:hover { color: #fff; }
+        
+        #ai-messages { height: 150px; overflow-y: auto; color: #ddd; font-size: 14px; line-height: 1.6; margin-bottom: 15px; padding-right: 5px; }
+        .msg-ai { color: #00ffff; margin-bottom: 8px; }
+        .msg-user { color: #fff; text-align: right; margin-bottom: 8px; opacity: 0.8; }
+
+        #ai-input-area { display: flex; gap: 10px; }
+        #ai-input { flex: 1; background: rgba(0,0,0,0.5); border: 1px solid #444; color: #fff; padding: 8px 12px; border-radius: 4px; outline: none; }
+        #ai-input:focus { border-color: #00ffff; }
+        #ai-send { background: #00ffff; color: #000; border: none; padding: 8px 15px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        
+        @keyframes pulse { 0% { opacity: 1; transform: scale(1); } 100% { opacity: 0; transform: scale(2.5); } }
+        #ai-messages::-webkit-scrollbar { width: 5px; }
+        #ai-messages::-webkit-scrollbar-thumb { background: #00ffff; border-radius: 3px; }
+
+        input[type="file"] { display: none; }
+        #status-bar { position: absolute; bottom: 220px; right: 20px; text-align: right; color: #fff; pointer-events: none; font-size: 14px; }
+    </style>
+
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tweakpane@3.0.7/dist/tweakpane.min.js"></script>
+</head>
+<body>
+
+    <div id="main-ui">
+        <h1>文物数字全息+AI对话</h1>
+        <div class="subtitle">支持 .glb / .gltf | 沉稳操控版</div>
+        <div class="upload-card">
+            <button class="upload-btn" onclick="document.getElementById('file-input').click()">📂 上传模型</button>
+            <input type="file" id="file-input" accept=".glb, .gltf">
+            <div id="file-name">当前: 基础全息球体</div>
+        </div>
+    </div>
+
+    <!-- 智能对话面板 -->
+    <div id="ai-chat-panel">
+        <div id="ai-header">
+            <div id="ai-title"><div class="ai-pulse"></div>AI 博物馆导览员</div>
+            <div id="ai-close" onclick="closeAI()">×</div>
+        </div>
+        <div id="ai-messages">
+            <div class="msg-ai">您好！我是您的智能导览员。您可以比出“OK”手势唤醒我，或直接在这里提问。</div>
+        </div>
+        <div id="ai-input-area">
+            <input type="text" id="ai-input" placeholder="输入问题，例如：这是什么文物？" onkeypress="handleEnter(event)">
+            <button id="ai-send" onclick="sendUserMessage()">发送</button>
+        </div>
+    </div>
+
+    <video id="video-input"></video>
+    <div id="status-bar">
+        <div>交互状态: <span id="mode-text" style="color:#aaa">初始化...</span></div>
+    </div>
+    <div class="camera-box"><canvas id="output-canvas"></canvas></div>
+
+    <script type="module">
+        import * as THREE from 'https://cdn.skypack.dev/three@0.132.2';
+        import { GLTFLoader } from 'https://cdn.skypack.dev/three@0.132.2/examples/jsm/loaders/GLTFLoader.js';
+        import { MeshSurfaceSampler } from 'https://cdn.skypack.dev/three@0.132.2/examples/jsm/math/MeshSurfaceSampler.js';
+        import { OrbitControls } from 'https://cdn.skypack.dev/three@0.132.2/examples/jsm/controls/OrbitControls.js';
+
+        // 场景初始化
+        const scene = new THREE.Scene(); 
+        scene.fog = new THREE.FogExp2(0x050505, 0.0006);
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 5000);
+        camera.position.set(0, 20, 600);
+        const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.outputEncoding = THREE.sRGBEncoding;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true; controls.autoRotate = true; controls.autoRotateSpeed = 1.0;
+
+        // 灯光
+        scene.add(new THREE.AmbientLight(0xffffff, 0.4));
+        const mainLight = new THREE.DirectionalLight(0xffffff, 1.5); mainLight.position.set(100, 200, 200); scene.add(mainLight);
+        scene.add(new THREE.DirectionalLight(0x00ffff, 0.8));
+
+        // ==========================================
+        // 0. 背景氛围粒子 (星尘)
+        // ==========================================
+        const bgGeometry = new THREE.BufferGeometry();
+        const bgCount = 2000;
+        const bgPos = new Float32Array(bgCount * 3);
+        for(let i=0; i<bgCount; i++) {
+            const r = 800 + Math.random() * 1200;
+            const theta = Math.random() * Math.PI * 2;
+            const phi = Math.acos(2 * Math.random() - 1);
+            bgPos[i*3] = r * Math.sin(phi) * Math.cos(theta);
+            bgPos[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+            bgPos[i*3+2] = r * Math.cos(phi);
+        }
+        bgGeometry.setAttribute('position', new THREE.BufferAttribute(bgPos, 3));
+        const bgMaterial = new THREE.PointsMaterial({
+            color: 0x445566, size: 2, transparent: true, opacity: 0.4, sizeAttenuation: true
+        });
+        const bgParticles = new THREE.Points(bgGeometry, bgMaterial);
+        scene.add(bgParticles);
+
+        // ==========================================
+        // 1. 核心模型粒子
+        // ==========================================
+        const MAX_PARTICLES = 40000;
+        let currentMesh=null, originalMaterial=null, wireframeMaterial=null;
+        const geometry = new THREE.BufferGeometry();
+        const positions = new Float32Array(MAX_PARTICLES * 3);
+        const targetPositions = new Float32Array(MAX_PARTICLES * 3);
+        const centerPositions = new Float32Array(MAX_PARTICLES * 3);
+        const scatterPositions = new Float32Array(MAX_PARTICLES * 3);
+        const randomOffsets = new Float32Array(MAX_PARTICLES * 3);
+
+        for(let i=0; i<MAX_PARTICLES; i++) {
+            positions[i*3]=(Math.random()-0.5)*1000; positions[i*3+1]=(Math.random()-0.5)*1000; positions[i*3+2]=(Math.random()-0.5)*1000;
+            const r=5*Math.random(), th=Math.random()*Math.PI*2, ph=Math.acos(2*Math.random()-1);
+            centerPositions[i*3]=r*Math.sin(ph)*Math.cos(th); centerPositions[i*3+1]=r*Math.sin(ph)*Math.sin(th); centerPositions[i*3+2]=r*Math.cos(ph);
+            const sr=1200+Math.random()*1500, st=Math.random()*Math.PI*2, sp=Math.acos(2*Math.random()-1);
+            scatterPositions[i*3]=sr*Math.sin(sp)*Math.cos(st); scatterPositions[i*3+1]=sr*Math.sin(sp)*Math.sin(st); scatterPositions[i*3+2]=sr*Math.cos(sp);
+            randomOffsets[i*3]=Math.random()*100; randomOffsets[i*3+1]=Math.random()*100; randomOffsets[i*3+2]=Math.random()*100;
+        }
+        geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+        
+        const particleMaterial = new THREE.PointsMaterial({
+            color: 0x00ffff, size: 4, transparent: true, opacity: 0.8,
+            blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+        });
+        const cvs = document.createElement('canvas'); cvs.width=32; cvs.height=32;
+        const ctx = cvs.getContext('2d');
+        const grad = ctx.createRadialGradient(16,16,0,16,16,16);
+        grad.addColorStop(0,'rgba(255,255,255,1)'); grad.addColorStop(1,'rgba(0,0,0,0)');
+        ctx.fillStyle=grad; ctx.fillRect(0,0,32,32);
+        particleMaterial.map = new THREE.CanvasTexture(cvs);
+
+        const particleSystem = new THREE.Points(geometry, particleMaterial);
+        scene.add(particleSystem);
+
+        // UI 参数
+        const params = {
+            mode: 'Particles', modelScale: 1.0, autoRotate: true,
+            pColor: '#00ffff', pDensity: 25000, pSize: 4.0, pSpeed: 0.02, pOpacity: 0.8,
+            sLight: 1.5, sColor: '#ffffff',
+            wColor: '#00ffff', wThickness: 1.0, wOpacity: 0.5
+        };
+
+        const pane = new Tweakpane.Pane({ title: '全息控制台' });
+        pane.addInput(params, 'mode', { options: { '✨ 全息粒子': 'Particles', '🗿 文物实体': 'Solid', '🕸️ 结构线框': 'Wireframe' }, label: '显示模式' }).on('change', refreshVisibility);
+        const f_common = pane.addFolder({ title: '通用设置' });
+        f_common.addInput(params, 'modelScale', { min: 0.5, max: 3.0, label: '模型缩放' });
+        f_common.addInput(params, 'autoRotate', { label: '自动旋转' }).on('change', v => controls.autoRotate = v.value);
+        const f_particles = pane.addFolder({ title: '粒子参数' });
+        f_particles.addInput(params, 'pColor', { label: '粒子颜色' }).on('change', v => particleMaterial.color.set(v.value));
+        f_particles.addInput(params, 'pDensity', { min: 1000, max: MAX_PARTICLES, step:1000, label: '粒子密度' }).on('change', v => geometry.setDrawRange(0, v.value));
+        f_particles.addInput(params, 'pSize', { min: 1, max: 10, label: '粒子大小' }).on('change', v => particleMaterial.size = v.value);
+        f_particles.addInput(params, 'pSpeed', { min: 0.01, max: 0.1, label: '消散速度' });
+        f_particles.addInput(params, 'pOpacity', { min: 0.1, max: 1.0, label: '粒子亮度' }).on('change', v => particleMaterial.opacity = v.value);
+        const f_solid = pane.addFolder({ title: '实体参数', hidden: true });
+        f_solid.addInput(params, 'sLight', { min: 0, max: 3.0, label: '光照强度' }).on('change', v => mainLight.intensity = v.value);
+        f_solid.addInput(params, 'sColor', { label: '材质颜色' }).on('change', v => { if(currentMesh && params.mode === 'Solid') currentMesh.material.color.set(v.value); });
+        const f_wire = pane.addFolder({ title: '线框参数', hidden: true });
+        f_wire.addInput(params, 'wColor', { label: '线条颜色' }).on('change', v => { if(wireframeMaterial) wireframeMaterial.color.set(v.value); });
+        f_wire.addInput(params, 'wOpacity', { min: 0.1, max: 1.0, label: '线条亮度' }).on('change', v => { if(wireframeMaterial) wireframeMaterial.opacity = v.value; });
+
+        function refreshVisibility() {
+            const m = params.mode;
+            f_particles.hidden = (m !== 'Particles'); f_solid.hidden = (m !== 'Solid'); f_wire.hidden = (m !== 'Wireframe');
+            if(m === 'Particles') {
+                particleSystem.visible = true; if(currentMesh) currentMesh.visible = false;
+            } else {
+                particleSystem.visible = false;
+                if(currentMesh) {
+                    currentMesh.visible = true;
+                    if(m === 'Solid') {
+                        currentMesh.material = originalMaterial; currentMesh.material.color.set(params.sColor);
+                    } else {
+                        if(!wireframeMaterial) wireframeMaterial = new THREE.MeshBasicMaterial({ color: params.wColor, wireframe: true, transparent: true, opacity: params.wOpacity });
+                        currentMesh.material = wireframeMaterial;
+                    }
+                }
+            }
+        }
+
+        // ==========================================
+        // 2. 优化：完整的圆球算法
+        // ==========================================
+        function setSphereTargets() {
+            const r=200; 
+            for(let i=0; i<MAX_PARTICLES; i++) {
+                const theta = Math.random() * Math.PI * 2; // 0 ~ 360度
+                const phi = Math.acos(2 * Math.random() - 1); // 0 ~ 180度
+                targetPositions[i*3] = r * Math.sin(phi) * Math.cos(theta);
+                targetPositions[i*3+1] = r * Math.sin(phi) * Math.sin(theta);
+                targetPositions[i*3+2] = r * Math.cos(phi);
+            }
+            if(currentMesh) scene.remove(currentMesh);
+            const sphGeo = new THREE.SphereGeometry(200, 32, 32);
+            originalMaterial = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4, metalness: 0.6 });
+            currentMesh = new THREE.Mesh(sphGeo, originalMaterial); currentMesh.visible = false; scene.add(currentMesh);
+        }
+        setSphereTargets(); geometry.setDrawRange(0, params.pDensity);
+
+        const loader = new GLTFLoader();
+        document.getElementById('file-input').addEventListener('change', (e) => {
+            const file = e.target.files[0]; if(!file) return;
+            const url = URL.createObjectURL(file);
+            document.getElementById('file-name').innerText = "解析中: " + file.name;
+            loader.load(url, (gltf) => {
+                if(currentMesh) scene.remove(currentMesh);
+                let mesh = null; gltf.scene.traverse(c => { if(c.isMesh && !mesh) mesh = c; });
+                if(mesh) {
+                    mesh.updateMatrixWorld(true); mesh.geometry.computeBoundingBox();
+                    const size = new THREE.Vector3(); mesh.geometry.boundingBox.getSize(size);
+                    const center = new THREE.Vector3(); mesh.geometry.boundingBox.getCenter(center);
+                    mesh.geometry.translate(-center.x, -center.y, -center.z);
+                    const scale = 300 / Math.max(size.x, size.y, size.z);
+                    mesh.geometry.scale(scale, scale, scale);
+                    originalMaterial = new THREE.MeshStandardMaterial({ color: params.sColor, side: THREE.DoubleSide, roughness: 0.5, metalness: 0.5 });
+                    currentMesh = new THREE.Mesh(mesh.geometry, originalMaterial); currentMesh.visible = (params.mode !== 'Particles'); scene.add(currentMesh);
+                    const sampler = new MeshSurfaceSampler(currentMesh).build(); const temp = new THREE.Vector3();
+                    for(let i=0; i<MAX_PARTICLES; i++) { sampler.sample(temp); targetPositions[i*3]=temp.x; targetPositions[i*3+1]=temp.y; targetPositions[i*3+2]=temp.z; }
+                    document.getElementById('file-name').innerText = "当前: " + file.name;
+                    document.getElementById('file-name').style.color = "#00ff00";
+                    refreshVisibility();
+                }
+                URL.revokeObjectURL(url);
+            });
+        });
+
+
+        // ==========================================
+        // 3. 手势与丝滑旋转 (惯性优化版)
+        // ==========================================
+        const video = document.getElementById('video-input');
+        const outCanvas = document.getElementById('output-canvas');
+        const outCtx = outCanvas.getContext('2d');
+        const modeText = document.getElementById('mode-text');
+        
+        let interactionMode='NORMAL', handOpenness=1.0, smoothOpenness=1.0;
+        
+        // 优化变量：更低灵敏度，更高阻尼
+        let lastX = 0;
+        let rotateVelocity = 0; // 旋转速度（惯性）
+        let targetVelocity = 0; // 目标速度
+
+        const hands = new Hands({locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.5});
+        
+        hands.onResults(results => {
+            outCanvas.width = video.videoWidth; outCanvas.height = video.videoHeight;
+            outCtx.clearRect(0,0,outCanvas.width,outCanvas.height);
+            outCtx.drawImage(results.image,0,0,outCanvas.width,outCanvas.height);
+            
+            if(results.multiHandLandmarks.length>0) {
+                const lm = results.multiHandLandmarks[0];
+                drawConnectors(outCtx, lm, HAND_CONNECTIONS, {color: '#00ffff'});
+                drawLandmarks(outCtx, lm, {color: '#fff', radius: 2});
+                
+                const wrist=lm[0], dist=(idx)=>Math.hypot(lm[idx].x-wrist.x, lm[idx].y-wrist.y);
+                const isFingerUp = (tip, pip) => dist(tip) > dist(pip); 
+
+                const iUp = isFingerUp(8, 6);   // 食指
+                const mUp = isFingerUp(12, 10); // 中指
+                const rUp = isFingerUp(16, 14); // 无名指
+                const pUp = isFingerUp(20, 18); // 小指
+                
+                // OK 手势 (拇指食指接近，其他伸直)
+                const okDist = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+                const isOK = okDist < 0.05 && mUp && pUp;
+
+                if (iUp && !mUp && !rUp && !pUp) { // 手势1：旋转
+                    interactionMode = 'ROTATE';
+                    modeText.innerText = "👆 隔空旋转 (滑动)"; modeText.style.color="#00ff00";
+                    
+                    const currentX = lm[8].x;
+                    // 灵敏度调整为 3.0 (原来是8.0)，慢一点
+                    targetVelocity = (currentX - lastX) * 3.0; 
+                    lastX = currentX;
+                    controls.autoRotate = false;
+                }
+                else {
+                    // 离开控制，速度清零，靠惯性滑行
+                    targetVelocity = 0;
+                    
+                    if (isOK) { 
+                        interactionMode = 'AI';
+                        modeText.innerText = "👌 唤醒 AI 助手"; modeText.style.color="#00ffff";
+                        openAI();
+                    }
+                    else if (iUp && mUp && !rUp && !pUp) { 
+                        interactionMode = 'SCATTER';
+                        modeText.innerText = "✌️ 粒子消散"; modeText.style.color="#ff00ff";
+                    }
+                    else { 
+                        interactionMode = 'NORMAL';
+                        const d = Math.hypot(lm[4].x-lm[17].x, lm[4].y-lm[17].y);
+                        handOpenness = Math.max(0, Math.min(1, (d-0.05)*5));
+                        modeText.innerText = handOpenness>0.5 ? "✨ 模型展示" : "⚛️ 核心凝聚";
+                        modeText.style.color = handOpenness>0.5 ? "#00ffff" : "#ffaa00";
+                        if(params.autoRotate && Math.abs(rotateVelocity) < 0.001) controls.autoRotate = true;
+                    }
+                }
+            } else {
+                interactionMode='NORMAL'; handOpenness=1.0; targetVelocity=0;
+                modeText.innerText="等待手势..."; modeText.style.color="#aaa";
+            }
+        });
+        const cam = new Camera(video, {onFrame: async()=>{await hands.send({image:video})}, width:640, height:480});
+        cam.start();
+
+
+        // ==========================================
+        // 4. 本地规则库 AI 逻辑
+        // ==========================================
+        const aiPanel = document.getElementById('ai-chat-panel');
+        const aiMessages = document.getElementById('ai-messages');
+        const aiInput = document.getElementById('ai-input');
+
+        window.openAI = function() {
+            if(aiPanel.style.display !== 'block') {
+                aiPanel.style.display = 'block';
+                addAIMessage("您好！我是全息文物导览员。请问有什么可以帮您？");
+                speak("您好！我是全息文物导览员。");
+            }
+        }
+        window.closeAI = function() { aiPanel.style.display = 'none'; }
+        
+        window.handleEnter = function(e) { if(e.key === 'Enter') sendUserMessage(); }
+
+        window.sendUserMessage = function() {
+            const text = aiInput.value.trim();
+            if(!text) return;
+            const userMsg = document.createElement('div');
+            userMsg.className = 'msg-user'; userMsg.innerText = text;
+            aiMessages.appendChild(userMsg);
+            aiInput.value = '';
+            
+            setTimeout(() => {
+                const reply = getLocalAIResponse(text);
+                addAIMessage(reply);
+                speak(reply);
+            }, 500);
+        }
+
+        function addAIMessage(text) {
+            const msg = document.createElement('div');
+            msg.className = 'msg-ai'; msg.innerText = text;
+            aiMessages.appendChild(msg);
+            aiMessages.scrollTop = aiMessages.scrollHeight;
+        }
+
+        // 简单的本地问答库
+        function getLocalAIResponse(question) {
+            const q = question.toLowerCase();
+            if(q.includes("名字") || q.includes("是什么")) return "这件文物是数字全息重构的珍品，具体名称取决于您上传的模型文件。";
+            if(q.includes("朝代") || q.includes("年代")) return "根据纹饰风格判断，这可能源自商周时期，或具有现代数字艺术的特征。";
+            if(q.includes("材质") || q.includes("做")) return "全息扫描显示其表面具有青铜或玉石的物理特性，当前以光粒子形态呈现。";
+            if(q.includes("功能") || q.includes("用")) return "这类文物通常用于祭祀、礼仪或日常生活，体现了古人的审美与智慧。";
+            if(q.includes("你好") || q.includes("嗨")) return "您好！很高兴为您服务。";
+            return "这个问题很有深度。作为数字导览员，我正在学习更多关于这件文物的知识。您可以试着问我它的年代或材质。";
+        }
+
+        function speak(text) {
+            if ('speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'zh-CN';
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        const clock = new THREE.Clock();
+        function animate() {
+            requestAnimationFrame(animate);
+            controls.update(); 
+            const time = clock.getElapsedTime();
+            smoothOpenness += (handOpenness - smoothOpenness) * 0.1;
+
+            // 惯性优化：阻尼系数 0.05 (之前是 0.1，现在停得更慢更稳)
+            rotateVelocity += (targetVelocity - rotateVelocity) * 0.05;
+            // 增加死区，微小移动忽略
+            if (Math.abs(rotateVelocity) > 0.0005) {
+                scene.rotation.y += rotateVelocity;
+            }
+
+            bgParticles.rotation.y = time * 0.02; // 背景转慢点
+
+            const forceParticles = (interactionMode === 'SCATTER');
+            if(params.mode === 'Particles' || forceParticles) {
+                particleSystem.visible = true; if(currentMesh) currentMesh.visible = false;
+                const p = geometry.attributes.position.array;
+                const count = params.pDensity;
+                for(let i=0; i<count; i++) {
+                    const idx = i*3;
+                    const px=p[idx], py=p[idx+1], pz=p[idx+2];
+                    let tx, ty, tz, speed;
+                    const fx = Math.sin(time+randomOffsets[idx])*3;
+                    const fy = Math.cos(time*0.8+randomOffsets[idx+1])*3;
+                    const fz = Math.sin(time*0.5+randomOffsets[idx+2])*3;
+
+                    if(interactionMode === 'SCATTER') {
+                        tx=scatterPositions[idx]+fx*10; ty=scatterPositions[idx+1]+fy*10; tz=scatterPositions[idx+2]+fz*10;
+                        speed = params.pSpeed;
+                    } else {
+                        const cx=centerPositions[idx], cy=centerPositions[idx+1], cz=centerPositions[idx+2];
+                        const tax=targetPositions[idx], tay=targetPositions[idx+1], taz=targetPositions[idx+2];
+                        const s = params.modelScale;
+                        tx=cx+(tax*s-cx)*smoothOpenness+fx; ty=cy+(tay*s-cy)*smoothOpenness+fy; tz=cz+(taz*s-cz)*smoothOpenness+fz;
+                        speed=0.08;
+                    }
+                    p[idx]+=(tx-px)*speed; p[idx+1]+=(ty-py)*speed; p[idx+2]+=(tz-pz)*speed;
+                }
+                geometry.attributes.position.needsUpdate = true;
+            } else {
+                particleSystem.visible = false; if(currentMesh) currentMesh.visible = true;
+            }
+
+            if(currentMesh && currentMesh.visible) {
+                const s = params.modelScale * (0.1 + smoothOpenness * 0.9);
+                currentMesh.scale.set(s,s,s);
+            }
+            renderer.render(scene, camera);
+        }
+        animate();
+        window.onresize = () => {
+            camera.aspect=window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
